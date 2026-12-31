@@ -1,0 +1,7 @@
+ultralytics>=8.3
+opencv-python==4.9.0.80   # GUI build (NOT opencv-python-headless, which disables --show)
+numpy<2
+pyyaml
+lap>=0.5.12      # ByteTrack dependency (ultralytics auto-installs it on first run)
+pytest
+pillow>=11.3     # AVIF/WEBP stills in audit-images

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrahariX live demo</title>
+<style>
+  :root { color-scheme: dark; --bg:#0a101d; --card:#111a2e; --cy:#22d3ee; --am:#FFB52E; --tx:#F3F6FF; --mu:#a3b3d1; --bad:#ff6b6b; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--tx); font-family: Arial, Helvetica, sans-serif; line-height:1.55; }
+  main { max-width: 860px; margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { font-size: 32px; margin: 0 0 8px; }
+  h2 { font-size: 20px; margin: 0 0 12px; color: var(--cy); }
+  p { color: var(--mu); }
+  .card { background: var(--card); border: 1px solid #1f2b46; border-radius: 14px; padding: 22px; margin-top: 22px; }
+  label { display:block; margin: 12px 0 6px; font-weight:600; }
+  input[type=file] { color: var(--tx); }
+  .check { display:flex; gap:10px; align-items:flex-start; margin-top:14px; color: var(--mu); }
+  button { margin-top: 16px; background: var(--cy); color: #04121a; border: 0; border-radius: 999px; padding: 12px 22px; font-weight: 700; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .status { margin-top: 14px; color: var(--am); min-height: 1.5em; }
+  .err { color: var(--bad); }
+  video { width: 100%; border-radius: 10px; margin-top: 12px; background: #000; }
+  table { width:100%; border-collapse: collapse; margin-top: 12px; font-size: 14px; }
+  th, td { text-align:left; padding: 8px 6px; border-bottom: 1px solid #1f2b46; }
+  th { color: var(--cy); font-weight: 600; }
+  .note { font-size: 13px; color: var(--mu); margin-top: 16px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>PrahariX live demo</h1>
+  <p>Upload a short road CCTV clip (up to 30 seconds analysed) and see how the detector tracks road users and flags possible collisions. The clip is processed on our server and deleted once analysis finishes.</p>
+
+  <section class="card">
+    <h2>1. Upload a clip</h2>
+    <form id="f">
+      <label for="video">Video file (MP4, MOV or AVI, up to 50 MB)</label>
+      <input id="video" name="video" type="file" accept="video/mp4,video/quicktime,video/x-msvideo,.mp4,.mov,.avi" required>
+      <div class="check">
+        <input id="consent" name="consent" type="checkbox" required>
+        <label for="consent" style="margin:0;font-weight:400">I have the right to upload this video, and it does not show anyone I have not got permission to show.</label>
+      </div>
+      <button id="go" type="submit">Analyse clip</button>
+    </form>
+    <div id="status" class="status" role="status" aria-live="polite"></div>
+    <p class="note">This is a proof-of-concept demo on limited footage, not a certified enforcement system. Results can include false alerts and missed events.</p>
+  </section>
+
+  <section class="card" id="results" hidden>
+    <h2>2. Results</h2>
+    <video id="clip" controls></video>
+    <table>
+      <thead><tr><th>Time</th><th>Event</th><th>Objects involved</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p id="none" class="note" hidden>No collision events were flagged in this clip.</p>
+  </section>
+</main>
+
+<script>
+  // Set this to the address of the GPU server running server/app.py (no trailing slash).
+  const API_BASE = "https://REPLACE-WITH-YOUR-DEMO-SERVER";
+  const MAX_MB = 50;
+
+  const form = document.getElementById("f");
+  const statusEl = document.getElementById("status");
+  const go = document.getElementById("go");
+
+  function say(msg, isErr) { statusEl.textContent = msg; statusEl.className = "status" + (isErr ? " err" : ""); }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const file = document.getElementById("video").files[0];
+    if (!file) { say("Choose a video first.", true); return; }
+    if (file.size > MAX_MB * 1024 * 1024) { say(`The file is larger than ${MAX_MB} MB.`, true); return; }
+    go.disabled = true;
+    document.getElementById("results").hidden = true;
+    say("Uploading…");
+    try {
+      const body = new FormData();
+      body.append("video", file);
+      body.append("consent", "true");
+      const up = await fetch(`${API_BASE}/api/jobs`, { method: "POST", body });
+      if (!up.ok) throw new Error((await up.json().catch(() => ({}))).detail || `Upload failed (${up.status})`);
+      const { id } = await up.json();
+      await waitForResult(id);
+    } catch (err) {
+      say(err.message || "Something went wrong.", true);
+    } finally {
+      go.disabled = false;
+    }
+  });
+
+  async function waitForResult(id) {
+    for (;;) {
+      await new Promise(r => setTimeout(r, 3000));
+      const s = await (await fetch(`${API_BASE}/api/jobs/${id}`)).json();
+      if (s.status === "queued") say("Waiting for the GPU to be free…");
+      else if (s.status === "running") say("Analysing the clip on the GPU…");
+      else if (s.status === "error") { say(s.error || "Analysis failed.", true); return; }
+      else if (s.status === "done") { await showResults(id); say("Done."); return; }
+    }
+  }
+
+  async function showResults(id) {
+    const ev = await (await fetch(`${API_BASE}/api/jobs/${id}/events`)).json();
+    const events = (ev.events || ev || []).filter(Boolean);
+    const rows = document.getElementById("rows");
+    rows.innerHTML = "";
+    for (const e of events) {
+      const tr = document.createElement("tr");
+      const t = e.time_s ?? e.t ?? e.start_s ?? "";
+      const label = e.type ?? e.decision ?? e.kind ?? "event";
+      const objs = (e.objects || e.involved || []).map(o => o.cls || o.label || o).join(" + ");
+      [t === "" ? "" : Number(t).toFixed(1) + " s", label, objs || "—"].forEach(text => {
+        const td = document.createElement("td"); td.textContent = text; tr.appendChild(td);
+      });
+      rows.appendChild(tr);
+    }
+    document.getElementById("none").hidden = events.length > 0;
+    document.getElementById("clip").src = `${API_BASE}/api/jobs/${id}/video`;
+    document.getElementById("results").hidden = false;
+  }
+</script>
+</body>
+</html>

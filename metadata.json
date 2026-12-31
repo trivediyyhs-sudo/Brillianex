@@ -1,0 +1,6 @@
+{
+  "name": "Brillianex Solutions",
+  "description": "AI-integrated civic technology ecosystem website for Brillianex Solutions Private Limited, Lucknow, India.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
